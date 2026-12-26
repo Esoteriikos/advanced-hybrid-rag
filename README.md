@@ -96,6 +96,21 @@ sequenceDiagram
 
 A submitted query first passes API authentication, rate-limiting, and prompt-injection validation in `src/api.py`, then checks `RAGPipeline.get_cached_answer` for an instant semantic-cache hit. On a cache miss, `RAGPipeline.retrieve_chunks` condenses conversational history and decomposes compound questions before `src/retriever.py` runs adaptive-weight BM25 + ChromaDB retrieval, FlashRank cross-encoder reranking, and score-threshold filtering. Finally, `RAGPipeline.astream_answer` sanitizes and formats the retrieved chunks into `QA_SYSTEM_PROMPT`, streams tokens from the configured LLM provider over Server-Sent Events, caches the result, and appends `verify_answer_citations` provenance metadata before `[DONE]`.
 
+### Reciprocal rank fusion example
+
+Suppose dense search ranks three chunks by meaning as **A, B, C**, while BM25 ranks them by keyword matches as **B, C, A**.
+Before FlashRank reranks the results, the [hybrid retriever](src/retriever.py#L542-L551) combines the lists using [weighted reciprocal rank fusion (RRF)](https://github.com/langchain-ai/langchain/blob/1aa17046de70a3f0fcae8b27c2c09b502368020a/libs/langchain/langchain_classic/retrievers/ensemble.py#L304-L352).
+
+Ranks start at 1. Each list contributes `weight / (60 + rank)` to a chunk's score. The constant 60 softens the gap between ranks. Here both weights are 0.5, though adaptive retrieval can change them for each query.
+
+| Chunk | Dense rank | BM25 rank | Dense contribution + BM25 contribution | RRF score (rounded) |
+| --- | ---: | ---: | --- | ---: |
+| A | 1 | 3 | 0.5/61 + 0.5/63 | 0.016133229 |
+| B | 2 | 1 | 0.5/62 + 0.5/61 | 0.016261237 |
+| C | 3 | 2 | 0.5/63 + 0.5/62 | 0.016001024 |
+
+The fused order is **B, A, C**. A and B each have a first-place finish, but B ranks second in the other list while A ranks third.
+
 ---
 
 ## Core Capabilities
