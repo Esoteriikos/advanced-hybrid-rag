@@ -277,6 +277,37 @@ def test_hybrid_flashrank_retriever_blends_rrf_prior_and_ce_score():
     assert out[0].metadata["relevance_score"] > out[1].metadata["relevance_score"]
 
 
+@pytest.mark.parametrize(
+    ("input_order", "top_n", "expected"),
+    [
+        (["A", "B", "H"], 3, ["H", "A", "B"]),
+        (["B", "A", "H"], 3, ["H", "B", "A"]),
+        (["B", "A", "H"], 2, ["H", "B"]),
+    ],
+)
+def test_hybrid_flashrank_retriever_preserves_ties(input_order, top_n, expected):
+    from langchain_core.documents import Document
+
+    from src.retriever import HybridFlashrankRetriever
+
+    scores = {"A": 0.5, "B": 0.5, "H": 0.9}
+    ensemble = MagicMock()
+    ensemble.invoke.return_value = [Document(id=key, page_content=key) for key in input_order]
+    compressor = MagicMock()
+    compressor.compress_documents.return_value = [
+        Document(id=key, page_content=key, metadata={"relevance_score": scores[key]}) for key in input_order
+    ]
+
+    # Disable the rank prior so equal model scores remain tied after blending.
+    retriever = HybridFlashrankRetriever(
+        base_retriever=ensemble, base_compressor=compressor, rerank_weight=1.0, top_n=top_n
+    )
+    results = retriever.invoke("query")
+
+    assert [doc.id for doc in results] == expected
+    assert [doc.metadata["relevance_score"] for doc in results] == [scores[key] for key in expected]
+
+
 def test_load_docx_and_xlsx_documents(tmp_path):
     import zipfile
 
